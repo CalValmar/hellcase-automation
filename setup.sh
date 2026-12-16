@@ -79,6 +79,8 @@ CONFIG_PATH="$CONFIG_DIR/config.json"
 STATE_PATH="$STATE_DIR/state.json"
 HISTORY_PATH="$STATE_DIR/history.json"
 
+SYSTEM_UNIT_DIR="${HELLCASE_SYSTEM_UNIT_DIR:-/etc/systemd/system}"
+
 if [ "$MODE" = system ]; then
   [ "$PWD" = /opt/hellcase-automation ] || {
     fail "system mode must be run from /opt/hellcase-automation"
@@ -91,8 +93,8 @@ if [ "$MODE" = system ]; then
       exit 1
     fi
   done
-elif [ -e /etc/systemd/system/daily-reward.timer ] || \
-     [ -e /etc/systemd/system/daily-reward.service ]; then
+elif [ -e "$SYSTEM_UNIT_DIR/daily-reward.timer" ] || \
+     [ -e "$SYSTEM_UNIT_DIR/daily-reward.service" ]; then
   fail "a daily-reward system unit exists; remove the system unit files before user setup"
   exit 1
 fi

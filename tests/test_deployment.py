@@ -94,7 +94,8 @@ class DeploymentTest(unittest.TestCase):
     def test_setup_rejects_both_unit_types_in_the_other_mode(self):
         setup = (ROOT / "setup.sh").read_text()
         self.assertIn('"$home/.config/systemd/user/daily-reward.service"', setup)
-        self.assertIn("/etc/systemd/system/daily-reward.service", setup)
+        self.assertIn('SYSTEM_UNIT_DIR="${HELLCASE_SYSTEM_UNIT_DIR:-/etc/systemd/system}"', setup)
+        self.assertIn('"$SYSTEM_UNIT_DIR/daily-reward.service"', setup)
 
     def sandbox_setup(self, extra_env=None, id_as_root=False):
         tmp = tempfile.mkdtemp(prefix="hellcase-setup-")
@@ -132,6 +133,8 @@ class DeploymentTest(unittest.TestCase):
             script = bin_dir / name
             script.write_text(body)
             script.chmod(0o755)
+        system_unit_dir = root / "etc-systemd-system"
+        system_unit_dir.mkdir()
         env = os.environ.copy()
         env.update({
             "HOME": str(home),
@@ -140,6 +143,7 @@ class DeploymentTest(unittest.TestCase):
             "PIP_NO_INDEX": "1",
             "PIP_BREAK_SYSTEM_PACKAGES": "1",
             "HELLCASE_SKIP_SETUP_INTEGRATION": "1",
+            "HELLCASE_SYSTEM_UNIT_DIR": str(system_unit_dir),
         })
         if extra_env:
             env.update(extra_env)
