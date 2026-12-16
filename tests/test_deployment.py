@@ -118,11 +118,16 @@ class DeploymentTest(unittest.TestCase):
             "sudo": "#!/bin/sh\nexec \"$@\"\n",
             "loginctl": "#!/bin/sh\nexit 0\n",
         }
-        if id_as_root:
-            scripts["id"] = (
-                "#!/bin/sh\n"
-                "if [ \"$1\" = \"-u\" ]; then echo 0; else echo root; fi\n"
-            )
+        uid = "0" if id_as_root else "1000"
+        name = "root" if id_as_root else "testuser"
+        scripts["id"] = (
+            "#!/bin/sh\n"
+            f"case \"$1\" in\n"
+            f"  -un|-nu) echo {name} ;;\n"
+            f"  -u) echo {uid} ;;\n"
+            f"  *) echo {name} ;;\n"
+            "esac\n"
+        )
         for name, body in scripts.items():
             script = bin_dir / name
             script.write_text(body)
