@@ -171,6 +171,7 @@ def main():
         day = utc_day(time.time())
         label = f"compte #{index}"
         open_id = None
+        step = "compte"
         try:
             label = account.get("username") or label
             session = requests.session()
@@ -179,12 +180,14 @@ def main():
                 "hellcase_session": account["session"],
             })
             log(f"{label}: GET /open/newbie")
+            step = "GET /open/newbie"
             info = get_json(session, API_URL)
             if not isinstance(info, dict):
                 raise ValueError("case info inattendu")
             label = account.get("username") or (info.get("user") or {}).get("nickname") or label
             state[key]["last_attempt_day"] = day
             log(f"{label}: POST claim")
+            step = "POST claim"
             claim = session.post(CLAIM_URL, timeout=30,
                                  headers={"X-CSRF-Token": account["xsrf"]}).json()
             if claim.get("status") != "success" or not claim.get("open_id"):
@@ -199,6 +202,7 @@ def main():
             open_id = claim.get("open_id")
             log(f"{label}: ouverture OK (open_id {open_id})")
             log(f"{label}: GET /open/newbie/state")
+            step = "GET /open/newbie/state"
             state_reply = get_json(session, STATE_URL)
             drop = extract_drop(state_reply) if state_reply.get("status") == "success" and state_reply.get("bought") else None
 
@@ -229,8 +233,12 @@ def main():
             if isinstance(exc, (KeyError, TypeError, AttributeError)):
                 state[key]["last_attempt_day"] = day
             detail = f" (open_id {open_id})" if open_id else ""
+            # shortcut: logs show step; Discord shows exception class (not body) for LXC triage.
+            err = type(exc).__name__
+            kind = "réseau" if isinstance(exc, requests.RequestException) else "réponse inattendue"
+            log(f"{label}: {step} — {kind} ({err}){detail}")
             alert(webhook, state, key, day,
-                  f"{label}: appel échoué — réseau ou réponse inattendue{detail}")
+                  f"{label}: appel échoué — {kind} sur {step} ({err}){detail}")
             continue
         finally:
             try:

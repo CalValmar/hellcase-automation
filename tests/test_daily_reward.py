@@ -264,7 +264,9 @@ class DailyRewardTest(unittest.TestCase):
         self.assertEqual(len(posts), 1)
         self.assertIn("Alice", posts[0])
         self.assertIn("appel échoué", posts[0])
-        self.assertIn("réseau ou réponse inattendue", posts[0])
+        self.assertIn("réseau", posts[0])
+        self.assertIn("GET /open/newbie", posts[0])
+        self.assertIn("RequestException", posts[0])
         self.assertNotIn("vérifie le token", posts[0])
 
     def test_history_is_saved_after_each_account(self):
