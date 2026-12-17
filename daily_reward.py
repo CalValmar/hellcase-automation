@@ -200,8 +200,17 @@ def main():
             step = "GET /open/newbie"
             info = get_json(session, account, API_URL)
             if not isinstance(info, dict):
-                raise ValueError("case info inattendu")
-            label = account.get("username") or (info.get("user") or {}).get("nickname") or label
+                state[key]["last_attempt_day"] = day
+                alert(webhook, state, key, day,
+                      f"{label}: réponse inattendue sur GET /open/newbie — vérifier la config du compte")
+                continue
+            user = info.get("user")
+            if not isinstance(user, dict) or not user.get("nickname"):
+                state[key]["last_attempt_day"] = day
+                alert(webhook, state, key, day,
+                      f"{label}: session non reconnue par l'API — rafraîchir XSRF-TOKEN et hellcase_session dans config.json")
+                continue
+            label = account.get("username") or user.get("nickname") or label
             state[key]["last_attempt_day"] = day
             set_account_cookies(session, account)
             log(f"{label}: POST claim")

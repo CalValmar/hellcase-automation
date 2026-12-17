@@ -373,7 +373,7 @@ class DailyRewardTest(unittest.TestCase):
         history, posts, _ = self.run_main(accounts=accounts,
                                           sessions=[first, FakeSession("Bob")])
         self.assertEqual(len(posts), 2)
-        self.assertIn("appel échoué", posts[0])
+        self.assertIn("réponse inattendue sur GET /open/newbie", posts[0])
         self.assertEqual(history[0]["account"], "Bob")
 
     def test_non_dict_case_info_does_not_post_claim(self):
@@ -383,7 +383,7 @@ class DailyRewardTest(unittest.TestCase):
         history, posts, session = self.run_main(accounts=accounts, sessions=session)
         self.assertEqual(session.post_calls.count(CLAIM_URL), 0)
         self.assertEqual(history, [])
-        self.assertIn("appel échoué", posts[0])
+        self.assertIn("réponse inattendue sur GET /open/newbie", posts[0])
 
     def test_network_error_on_state_is_retried_once(self):
         session = FakeSession(fail_once=STATE_URL)
@@ -882,8 +882,54 @@ class DailyRewardTest(unittest.TestCase):
         _, posts, _ = self.run_main(sessions=session)
         state = json.loads(pathlib.Path("state.json").read_text())
         self.assertEqual(state["1"]["last_attempt_day"], today)
-        self.assertIn("appel échoué", posts[0])
+        self.assertIn("session non reconnue par l'API", posts[0])
         self.assertEqual(session.post_calls.count(CLAIM_URL), 0)
+
+    def test_missing_user_nickname_skips_claim_and_alerts_once_per_day(self):
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+        def bad_session():
+            session = FakeSession()
+            session.data[d.API_URL]["user"] = {"id": 7}
+            return session
+
+        session = bad_session()
+        history, posts, session = self.run_main(sessions=session)
+        state = json.loads(pathlib.Path("state.json").read_text())
+        self.assertEqual(session.post_calls.count(CLAIM_URL), 0)
+        self.assertEqual(history, [])
+        self.assertEqual(len(posts), 1)
+        self.assertIn("session non reconnue par l'API", posts[0])
+        self.assertIn("rafraîchir XSRF-TOKEN et hellcase_session", posts[0])
+        self.assertEqual(state["1"]["last_attempt_day"], today)
+        self.assertNotIn("last_claim", state["1"])
+
+        _, posts, _ = self.run_main(sessions=bad_session())
+        self.assertEqual(posts, [])
+
+    def test_missing_user_object_skips_claim(self):
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        session = FakeSession()
+        session.data[d.API_URL] = {"status": "success", "user": "oops"}
+        history, posts, session = self.run_main(sessions=session)
+        state = json.loads(pathlib.Path("state.json").read_text())
+        self.assertEqual(session.post_calls.count(CLAIM_URL), 0)
+        self.assertEqual(history, [])
+        self.assertEqual(len(posts), 1)
+        self.assertIn("session non reconnue par l'API", posts[0])
+        self.assertEqual(state["1"]["last_attempt_day"], today)
+
+    def test_non_dict_case_info_skips_claim_and_marks_attempt(self):
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        session = FakeSession()
+        session.data[d.API_URL] = []
+        history, posts, session = self.run_main(sessions=session)
+        state = json.loads(pathlib.Path("state.json").read_text())
+        self.assertEqual(session.post_calls.count(CLAIM_URL), 0)
+        self.assertEqual(history, [])
+        self.assertEqual(len(posts), 1)
+        self.assertIn("réponse inattendue sur GET /open/newbie", posts[0])
+        self.assertEqual(state["1"]["last_attempt_day"], today)
 
     def test_non_dict_special_state_record_does_not_abort(self):
         pathlib.Path("history.json").write_text("{broken")
