@@ -46,6 +46,12 @@ class DeploymentTest(unittest.TestCase):
         setup = (ROOT / "setup.sh").read_text()
         self.assertIn("/home/*", setup)
 
+    @unittest.skipIf(os.environ.get("HELLCASE_SKIP_SETUP_INTEGRATION"),
+                     "sandbox setup already running")
+    def test_system_mode_scans_passwd_homes(self):
+        setup = (ROOT / "setup.sh").read_text()
+        self.assertIn("getent passwd", setup)
+
     def test_readme_lxc_commands_run_as_root(self):
         readme = (ROOT / "README.md").read_text()
         self.assertNotIn("sudo ./setup.sh", readme)
@@ -84,6 +90,20 @@ class DeploymentTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("REPLACE_", result.stdout + result.stderr)
 
+    def test_setup_rejects_placeholder_webhook(self):
+        setup = (ROOT / "setup.sh").read_text()
+        snippet = setup.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            config = pathlib.Path(tmp) / "config.json"
+            config.write_text(json.dumps({
+                "discord_webhook_url": "REPLACE_WITH_WEBHOOK",
+                "accounts": [{"xsrf": "real", "session": "real"}],
+            }))
+            result = subprocess.run([sys.executable, "-c", snippet, str(config)],
+                                    capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("REPLACE_", result.stdout + result.stderr)
+
     def test_timer_runs_hourly_with_bounded_jitter(self):
         timer = (ROOT / "systemd" / "daily-reward.timer").read_text()
         self.assertIn("OnCalendar=*-*-* *:00:00 UTC", timer)
@@ -98,11 +118,11 @@ class DeploymentTest(unittest.TestCase):
         self.assertIn('SYSTEM_UNIT_DIR="${HELLCASE_SYSTEM_UNIT_DIR:-/etc/systemd/system}"', setup)
         self.assertIn('"$SYSTEM_UNIT_DIR/daily-reward.service"', setup)
 
-    def sandbox_setup(self, extra_env=None, id_as_root=False):
+    def sandbox_setup(self, extra_env=None, id_as_root=False, repo_name="repo"):
         tmp = tempfile.mkdtemp(prefix="hellcase-setup-")
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         root = pathlib.Path(tmp)
-        repo = root / "repo"
+        repo = root / repo_name
         shutil.copytree(ROOT, repo,
                         ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__"))
         home = root / "home"
@@ -159,8 +179,17 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         service = (home / ".config" / "systemd" / "user" /
                    "daily-reward.service").read_text()
-        self.assertIn(f"ExecStart=/usr/bin/python3 {repo}/daily_reward.py", service)
+        self.assertIn(f'ExecStart=/usr/bin/python3 "{repo}/daily_reward.py"', service)
         self.assertNotIn("%h/Documents/PERSO", service)
+
+    @unittest.skipIf(os.environ.get("HELLCASE_SKIP_SETUP_INTEGRATION"),
+                     "sandbox setup already running")
+    def test_user_setup_handles_ampersand_in_checkout_path(self):
+        result, home, repo = self.sandbox_setup(repo_name="a&b")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        service = (home / ".config" / "systemd" / "user" /
+                   "daily-reward.service").read_text()
+        self.assertIn(f'ExecStart=/usr/bin/python3 "{repo}/daily_reward.py"', service)
 
     @unittest.skipIf(os.environ.get("HELLCASE_SKIP_SETUP_INTEGRATION"),
                      "sandbox setup already running")
@@ -265,8 +294,9 @@ class DeploymentTest(unittest.TestCase):
         text = text.replace("SERVICE_HOME=/var/lib/hellcase", 'SERVICE_HOME="$HOME"')
         text = text.replace("UNIT_DIR=/etc/systemd/system", 'UNIT_DIR="$HOME/etc-systemd-system"')
         text = text.replace('[ "$PWD" = /opt/hellcase-automation ] || {', ': || {')
-        text = text.replace("for home in /home/* /root /var/lib/hellcase; do",
-                            "for home in /home/*does-not-exist*; do")
+        text = text.replace(
+            "for home in /home/* /root /var/lib/hellcase $(getent passwd | cut -d: -f6); do",
+            "for home in /home/*does-not-exist*; do")
         setup.write_text(text)
         env = os.environ.copy()
         env.update({

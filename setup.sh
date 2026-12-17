@@ -57,6 +57,10 @@ svc_systemctl() {
   fi
 }
 
+sed_escape() {
+  printf '%s' "$1" | sed 's/[\\&|]/\\&/g'
+}
+
 if [ "$MODE" = system ]; then
   SERVICE_USER=hellcase
   SERVICE_HOME=/var/lib/hellcase
@@ -86,7 +90,7 @@ if [ "$MODE" = system ]; then
     fail "system mode must be run from /opt/hellcase-automation"
     exit 1
   }
-  for home in /home/* /root /var/lib/hellcase; do
+  for home in /home/* /root /var/lib/hellcase $(getent passwd | cut -d: -f6); do
     if [ -e "$home/.config/systemd/user/daily-reward.timer" ] || \
        [ -e "$home/.config/systemd/user/daily-reward.service" ]; then
       fail "a daily-reward user unit still exists; remove the user unit files before --system"
@@ -188,6 +192,9 @@ if not any(a.get("xsrf") and a.get("session") for a in accounts):
 if any(str(a.get(k, "")).startswith("REPLACE_")
        for a in accounts for k in ("xsrf", "session")):
     raise SystemExit("config.json still contains REPLACE_ placeholders")
+webhook = config.get("discord_webhook_url", "")
+if isinstance(webhook, str) and webhook.startswith("REPLACE_"):
+    raise SystemExit("config.json still contains REPLACE_ placeholders")
 PY
 ok
 
@@ -215,7 +222,7 @@ mkdir -p "$UNIT_DIR"
 cp "$UNIT_SRC/daily-reward.service" "$UNIT_DIR/"
 cp systemd/daily-reward.timer "$UNIT_DIR/"
 if [ "$MODE" = user ]; then
-  sed -i "s|^ExecStart=.*|ExecStart=$PYTHON $PWD/daily_reward.py|" "$UNIT_DIR/daily-reward.service"
+  sed -i "s|^ExecStart=.*|ExecStart=$(sed_escape "$PYTHON") \"$(sed_escape "$PWD/daily_reward.py")\"|" "$UNIT_DIR/daily-reward.service"
 fi
 svc_systemctl stop daily-reward.timer 2>/dev/null || true
 if [ "$MODE" = system ]; then

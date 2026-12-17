@@ -6,4 +6,3 @@ state.json*
 *.lock
 __pycache__/
 .venv/
-AGENTS.md

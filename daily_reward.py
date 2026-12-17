@@ -156,6 +156,19 @@ def alert(webhook, state, key, day, message):
     notify(webhook, message)
 
 
+def account_is_due(account, record, now, day):
+    if not isinstance(account, dict):
+        return True
+    if not isinstance(record, dict):
+        record = {}
+    last = record.get("last_claim")
+    if isinstance(last, (int, float)) and now - last < COOLDOWN:
+        return False
+    if record.get("last_attempt_day") == day:
+        return False
+    return True
+
+
 def due_accounts(accounts, state, now):
     day = utc_day(now)
     picked = []
@@ -164,33 +177,16 @@ def due_accounts(accounts, state, now):
         record = state.get(key)
         if not isinstance(record, dict):
             record = state[key] = {}
-        last = record.get("last_claim")
-        if isinstance(last, (int, float)) and now - last < COOLDOWN:
-            continue
-        if record.get("last_attempt_day") == day:
-            continue
-        picked.append((index, account, key))
+        if account_is_due(account, record, now, day):
+            picked.append((index, account, key))
     random.shuffle(picked)
     return picked[:MAX_PER_RUN]
 
 
 def count_due_accounts(accounts, state, now):
     day = utc_day(now)
-    total = 0
-    for index, account in enumerate(accounts, 1):
-        if not isinstance(account, dict):
-            total += 1
-            continue
-        record = state.get(str(index))
-        if not isinstance(record, dict):
-            record = {}
-        last = record.get("last_claim")
-        if isinstance(last, (int, float)) and now - last < COOLDOWN:
-            continue
-        if record.get("last_attempt_day") == day:
-            continue
-        total += 1
-    return total
+    return sum(1 for index, account in enumerate(accounts, 1)
+               if account_is_due(account, state.get(str(index)), now, day))
 
 
 def format_status(config, state, history, config_mtime, now=None):
@@ -213,7 +209,9 @@ def format_status(config, state, history, config_mtime, now=None):
         lines.append(f"compte #{index} ({label})")
         drop = None
         for entry in reversed(history):
-            if isinstance(entry, dict) and entry.get("account") == label:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("account_index") == index or entry.get("account") == label:
                 drop = entry
                 break
         if drop:
@@ -288,8 +286,12 @@ def main():
         if os.path.exists(backup):
             message = "historique corrompu — backup déjà présent, historique courant ignoré/réinitialisé"
         else:
-            os.replace(HISTORY_PATH, backup)
-            message = "historique corrompu — ancien fichier renommé en history.json.corrupt"
+            try:
+                os.replace(HISTORY_PATH, backup)
+                message = "historique corrompu — ancien fichier renommé en history.json.corrupt"
+            except OSError:
+                message = "historique corrompu — renommage impossible, fichier laissé en place"
+                log(message)
         alert(webhook, state, "_history", day, message)
         try:
             save_json(STATE_PATH, state)
@@ -352,6 +354,7 @@ def main():
 
             history.append({
                 "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "account_index": index,
                 "account": label,
                 "user_id": state_reply.get("user_id"),
                 "case": info.get("casename"),

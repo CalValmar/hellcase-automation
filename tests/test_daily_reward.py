@@ -508,6 +508,20 @@ class DailyRewardTest(unittest.TestCase):
         history = json.loads(pathlib.Path("history.json").read_text())
         self.assertEqual(len(history), 1)
 
+    def test_corrupt_history_rename_failure_alerts_and_continues(self):
+        pathlib.Path("history.json").write_text("{broken")
+        real_replace = d.os.replace
+
+        def fail_only_backup(src, dst):
+            if str(dst).endswith("history.json.corrupt"):
+                raise OSError("boom")
+            return real_replace(src, dst)
+
+        with mock.patch.object(d.os, "replace", side_effect=fail_only_backup):
+            history, posts, _ = self.run_main()
+        self.assertEqual(len(history), 1)
+        self.assertTrue(any("historique corrompu" in post for post in posts))
+
     def test_corrupt_history_alert_marker_is_persisted_without_due_accounts(self):
         pathlib.Path("history.json").write_text("{broken")
         accounts = [{"username": "Alice", "xsrf": "xsrf-token", "session": "s"}]
@@ -1092,6 +1106,20 @@ class DailyRewardTest(unittest.TestCase):
         output = d.format_status(config, {}, [], None, now=now)
         self.assertIn("comptes: 2", output)
         self.assertIn("dus maintenant (estimation): 2", output)
+
+    def test_status_finds_drop_when_username_falls_back_to_nickname(self):
+        now = d.time.time()
+        config = {"accounts": [{"username": "", "xsrf": "x", "session": "s"}]}
+        history = [{
+            "account": "Alice", "account_index": 1,
+            "date": "2026-12-17 11:57:48", "weapon": "SG 553", "price": 0.04,
+        }]
+        output = d.format_status(config, {}, history, None, now=now)
+        self.assertIn("dernier gain: 2026-12-17 11:57:48 (SG 553 — 0.04 $)", output)
+
+    def test_history_row_records_account_index(self):
+        history, _, _ = self.run_main(username="")
+        self.assertEqual(history[0]["account_index"], 1)
 
     def test_save_json_ignores_directory_fsync_failure_after_replace(self):
         path = pathlib.Path("state.json")
