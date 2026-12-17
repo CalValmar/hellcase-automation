@@ -37,13 +37,19 @@ def save_json(path, data):
             os.fsync(f.fileno())
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
-        dfd = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
         try:
-            os.fsync(dfd)
+            dfd = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
         except OSError:
             pass
-        finally:
-            os.close(dfd)
+        else:
+            try:
+                os.fsync(dfd)
+            except OSError:
+                pass
+            try:
+                os.close(dfd)
+            except OSError:
+                pass
     except Exception:
         try:
             os.unlink(tmp)
@@ -220,6 +226,8 @@ def format_status(config, state, history, config_mtime, now=None):
         if isinstance(last, (int, float)) and now - last < COOLDOWN:
             remaining = int(COOLDOWN - (now - last))
             lines.append(f"  cooldown restant: ~{remaining // 3600}h{(remaining % 3600) // 60:02d}")
+        elif record.get("last_attempt_day") == utc_day(now):
+            lines.append("  cooldown restant: tenté aujourd'hui (UTC), pas de relance automatique")
         else:
             lines.append("  cooldown restant: prêt")
     if config_mtime is None:

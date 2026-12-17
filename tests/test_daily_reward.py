@@ -1076,6 +1076,30 @@ class DailyRewardTest(unittest.TestCase):
         self.assertNotIn("xsrf-token", result.stdout)
         self.assertFalse((state_dir / "daily-reward.lock").exists())
 
+    def test_save_json_ignores_directory_fsync_failure_after_replace(self):
+        path = pathlib.Path("state.json")
+        with mock.patch.object(d.os, "open", side_effect=OSError("dir fsync")):
+            d.save_json(str(path), {"ok": 1})
+        self.assertEqual(json.loads(path.read_text()), {"ok": 1})
+        self.assertFalse(pathlib.Path("state.json.tmp").exists())
+
+    def test_format_status_marks_attempted_today_as_not_relaunchable(self):
+        now = d.time.time()
+        config = {"accounts": [{
+            "username": "Alice", "xsrf": "xsrf-token", "session": "session-secret",
+        }]}
+        state = {"1": {
+            "last_claim": now - d.COOLDOWN - 10,
+            "last_attempt_day": d.utc_day(now),
+        }}
+        output = d.format_status(config, state, [], None, now=now)
+        self.assertNotIn("cooldown restant: prêt", output)
+        self.assertIn(
+            "cooldown restant: tenté aujourd'hui (UTC), pas de relance automatique",
+            output,
+        )
+        self.assertIn("dus maintenant (estimation): 0", output)
+
 
 if __name__ == "__main__":
     unittest.main()
