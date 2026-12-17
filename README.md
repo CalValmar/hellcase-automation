@@ -36,6 +36,7 @@ hellcase-automation/
 - Get `XSRF-TOKEN` and `hellcase_session` from browser cookies on hellcase.com; edit the config when they expire (~30 days).
 - Local files live outside the checkout: config in `~/.config/hellcase-automation/`, state/history/lock in `~/.local/state/hellcase-automation/`
 - On a server/LXC, run `./setup.sh --system` as root from `/opt/hellcase-automation`; see below. Plain `./setup.sh` as root is refused.
+- Ajouter les nouveaux comptes **à la fin** du tableau `accounts`. Ne pas insérer, supprimer ni réordonner les entrées : `state.json` est indexé par position. Si l'ordre change, supprimer `~/.local/state/hellcase-automation/state.json` (ou accepter des cooldowns/erreurs décalés). `already_claim` côté API limite le risque de double ouverture.
 
 ## On a Proxmox LXC (recommended)
 Create an unprivileged Debian 13 (Trixie) LXC with 1 core, 512 MB–1 GB RAM, 8 GB disk and a `vmbr0` network. Run these commands as root in the LXC console:
