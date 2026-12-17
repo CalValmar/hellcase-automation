@@ -948,6 +948,23 @@ class DailyRewardTest(unittest.TestCase):
         self.assertEqual(pathlib.Path("history.json.corrupt").read_text(), "{first")
         self.assertEqual(len(json.loads(pathlib.Path("history.json").read_text())), 1)
 
+    def test_save_json_fsyncs_file_and_cleans_tmp_on_replace_failure(self):
+        path = pathlib.Path("target.json")
+        path.write_text('{"old": true}')
+        with mock.patch.object(d.os, "fsync", wraps=os.fsync) as fsync, \
+             mock.patch.object(d.os, "replace", side_effect=OSError("boom")):
+            with self.assertRaises(OSError):
+                d.save_json(str(path), {"new": 1})
+        self.assertTrue(fsync.called)
+        self.assertIsInstance(fsync.call_args_list[0][0][0], int)
+        self.assertFalse(pathlib.Path("target.json.tmp").exists())
+        self.assertEqual(path.read_text(), '{"old": true}')
+
+    def test_save_json_keeps_file_mode_600(self):
+        path = pathlib.Path("private.json")
+        d.save_json(str(path), {"x": 1})
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
 
 if __name__ == "__main__":
     unittest.main()
