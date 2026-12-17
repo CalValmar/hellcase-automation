@@ -35,11 +35,32 @@ def save_json(path, data):
     os.replace(tmp, path)
 
 
-def get_json(session, url):
+def set_account_cookies(session, account):
+    # The API sends guest session cookies on every GET; keep the account's own cookies.
+    session.cookies.clear()
+    session.cookies.update({
+        "XSRF-TOKEN": account["xsrf"],
+        "hellcase_session": account["session"],
+    })
+
+
+def parse_json(response):
+    try:
+        return response.json()
+    except ValueError as exc:
+        where = f" → {response.url}" if response.history else ""
+        content_type = response.headers.get("content-type", "inconnu")
+        raise ValueError(
+            f"JSON invalide (HTTP {response.status_code} {content_type}{where})"
+        ) from exc
+
+
+def get_json(session, account, url):
     # Read-only GETs are retried once: network-online.target does not guarantee DNS here.
     for attempt in range(2):
         try:
-            return session.get(url, timeout=30).json()
+            set_account_cookies(session, account)
+            return parse_json(session.get(url, timeout=30))
         except (requests.RequestException, ValueError):
             if attempt:
                 raise
@@ -175,21 +196,18 @@ def main():
         try:
             label = account.get("username") or label
             session = requests.session()
-            session.cookies.update({
-                "XSRF-TOKEN": account["xsrf"],
-                "hellcase_session": account["session"],
-            })
             log(f"{label}: GET /open/newbie")
             step = "GET /open/newbie"
-            info = get_json(session, API_URL)
+            info = get_json(session, account, API_URL)
             if not isinstance(info, dict):
                 raise ValueError("case info inattendu")
             label = account.get("username") or (info.get("user") or {}).get("nickname") or label
             state[key]["last_attempt_day"] = day
+            set_account_cookies(session, account)
             log(f"{label}: POST claim")
             step = "POST claim"
-            claim = session.post(CLAIM_URL, timeout=30,
-                                 headers={"X-CSRF-Token": account["xsrf"]}).json()
+            claim = parse_json(session.post(CLAIM_URL, timeout=30,
+                                            headers={"X-CSRF-Token": account["xsrf"]}))
             if claim.get("status") != "success" or not claim.get("open_id"):
                 reason = claim.get("error_message") or "raison inconnue"
                 if reason == "user_level.reward.already_claim":
@@ -203,7 +221,7 @@ def main():
             log(f"{label}: ouverture OK (open_id {open_id})")
             log(f"{label}: GET /open/newbie/state")
             step = "GET /open/newbie/state"
-            state_reply = get_json(session, STATE_URL)
+            state_reply = get_json(session, account, STATE_URL)
             drop = extract_drop(state_reply) if state_reply.get("status") == "success" and state_reply.get("bought") else None
 
             if not drop or not drop["weapon"]:
@@ -235,7 +253,11 @@ def main():
             detail = f" (open_id {open_id})" if open_id else ""
             # shortcut: logs show step; Discord shows exception class (not body) for LXC triage.
             err = type(exc).__name__
-            kind = "réseau" if isinstance(exc, requests.RequestException) else "réponse inattendue"
+            if isinstance(exc, ValueError):
+                err = f"{err}: {exc}"
+            kind = ("réseau" if isinstance(exc, requests.RequestException)
+                    and not isinstance(exc, requests.exceptions.JSONDecodeError)
+                    else "réponse inattendue")
             log(f"{label}: {step} — {kind} ({err}){detail}")
             alert(webhook, state, key, day,
                   f"{label}: appel échoué — {kind} sur {step} ({err}){detail}")

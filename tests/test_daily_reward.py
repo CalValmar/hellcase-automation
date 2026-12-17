@@ -601,10 +601,24 @@ class DailyRewardTest(unittest.TestCase):
 
     def test_cookie_contract_is_sent_on_the_session(self):
         _, _, session = self.run_main(username="Valmar")
-        session.cookies.update.assert_called_once_with({
-            "XSRF-TOKEN": "xsrf-token",
-            "hellcase_session": "s",
-        })
+        self.assertEqual(session.cookies.clear.call_count, 3)
+        for call in session.cookies.update.call_args_list:
+            self.assertEqual(call, mock.call({
+                "XSRF-TOKEN": "xsrf-token",
+                "hellcase_session": "s",
+            }))
+
+    def test_account_cookies_are_restored_after_guest_response_cookies(self):
+        session = d.requests.Session()
+        session.cookies.set("XSRF-TOKEN", "guest-xsrf", domain=".hellcase.com")
+        session.cookies.set("hellcase_session", "guest-session", domain=".hellcase.com")
+        d.set_account_cookies(session, {"xsrf": "account-xsrf", "session": "account-session"})
+        request = session.prepare_request(d.requests.Request("POST", CLAIM_URL))
+        cookie = request.headers["Cookie"]
+        self.assertIn("XSRF-TOKEN=account-xsrf", cookie)
+        self.assertIn("hellcase_session=account-session", cookie)
+        self.assertNotIn("guest", cookie)
+        self.assertEqual(cookie.count("hellcase_session="), 1)
 
     def test_claim_without_open_id_is_an_alert(self):
         claim = claim_reply()
@@ -653,6 +667,25 @@ class DailyRewardTest(unittest.TestCase):
         self.assertIn("appel échoué", posts[0])
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         self.assertEqual(state["1"]["last_attempt_day"], today)
+
+    def test_unreadable_post_response_reports_json_status_and_content_type(self):
+        session = FakeSession()
+
+        def bad_post(url, **kwargs):
+            response = mock.Mock(status_code=403, headers={"content-type": "text/html"},
+                                 history=[object()], url="https://hellcase.com")
+            response.json.side_effect = d.requests.exceptions.JSONDecodeError("Expecting value", "", 0)
+            return response
+
+        session.post = bad_post
+        history, posts, _ = self.run_main(sessions=session)
+        self.assertEqual(history, [])
+        self.assertEqual(len(posts), 1)
+        self.assertIn("réponse inattendue", posts[0])
+        self.assertNotIn("POST claim — réseau", posts[0])
+        self.assertIn("POST claim", posts[0])
+        self.assertIn("HTTP 403 text/html", posts[0])
+        self.assertIn("https://hellcase.com", posts[0])
 
     def test_get_json_retries_invalid_json(self):
         session = FakeSession()
