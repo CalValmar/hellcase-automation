@@ -2,6 +2,7 @@ import fcntl
 import json
 import os
 import random
+import sys
 import time
 from datetime import datetime, timezone
 
@@ -167,6 +168,91 @@ def due_accounts(accounts, state, now):
     return picked[:MAX_PER_RUN]
 
 
+def count_due_accounts(accounts, state, now):
+    day = utc_day(now)
+    total = 0
+    for index, account in enumerate(accounts, 1):
+        if not isinstance(account, dict):
+            continue
+        record = state.get(str(index))
+        if not isinstance(record, dict):
+            record = {}
+        last = record.get("last_claim")
+        if isinstance(last, (int, float)) and now - last < COOLDOWN:
+            continue
+        if record.get("last_attempt_day") == day:
+            continue
+        total += 1
+    return total
+
+
+def format_status(config, state, history, config_mtime, now=None):
+    if now is None:
+        now = time.time()
+    accounts = config.get("accounts") if isinstance(config, dict) else []
+    if not isinstance(accounts, list):
+        accounts = []
+    if not isinstance(state, dict):
+        state = {}
+    if not isinstance(history, list):
+        history = []
+    lines = []
+    for index, account in enumerate(accounts, 1):
+        label = account.get("username") if isinstance(account, dict) else ""
+        label = label or f"compte #{index}"
+        record = state.get(str(index))
+        if not isinstance(record, dict):
+            record = {}
+        lines.append(f"compte #{index} ({label})")
+        drop = None
+        for entry in reversed(history):
+            if isinstance(entry, dict) and entry.get("account") == label:
+                drop = entry
+                break
+        if drop:
+            lines.append(f"  dernier gain: {drop.get('date') or 'jamais'} "
+                         f"({drop.get('weapon') or 'inconnu'} — {drop.get('price') or 0} $)")
+        else:
+            lines.append("  dernier gain: jamais")
+        lines.append(f"  dernière tentative: {record.get('last_attempt_day') or 'jamais'}")
+        lines.append(f"  dernière erreur: {record.get('last_error_day') or 'jamais'}")
+        last = record.get("last_claim")
+        if isinstance(last, (int, float)) and now - last < COOLDOWN:
+            remaining = int(COOLDOWN - (now - last))
+            lines.append(f"  cooldown restant: ~{remaining // 3600}h{(remaining % 3600) // 60:02d}")
+        else:
+            lines.append("  cooldown restant: prêt")
+    if config_mtime is None:
+        stamp = "inconnu"
+    else:
+        stamp = datetime.fromtimestamp(config_mtime).strftime("%Y-%m-%d %H:%M:%S")
+    lines.append(f"cookies saisis le: {stamp} (mtime config, pas une preuve de validité)")
+    lines.append(
+        f"comptes: {len(accounts)}, "
+        f"dus maintenant (estimation): {count_due_accounts(accounts, state, now)}"
+    )
+    return "\n".join(lines)
+
+
+def print_status():
+    try:
+        config = load_json(CONFIG_PATH, None)
+    except ValueError:
+        raise SystemExit("config.json invalide")
+    if not isinstance(config, dict):
+        raise SystemExit("config.json introuvable ou invalide")
+    state = load_state()
+    try:
+        history = load_history()
+    except ValueError:
+        history = []
+    try:
+        config_mtime = os.path.getmtime(CONFIG_PATH)
+    except OSError:
+        config_mtime = None
+    print(format_status(config, state, history, config_mtime))
+
+
 def main():
     try:
         config = load_json(CONFIG_PATH, None)
@@ -319,4 +405,10 @@ def run_locked():
 
 
 if __name__ == "__main__":
-    run_locked()
+    args = sys.argv[1:]
+    if args == ["--status"]:
+        print_status()
+    elif args:
+        raise SystemExit("usage: python3 daily_reward.py [--status]")
+    else:
+        run_locked()

@@ -6,6 +6,8 @@ import os
 import pathlib
 import re
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -988,6 +990,91 @@ class DailyRewardTest(unittest.TestCase):
                  mock.patch.object(d, "main"):
                 d.run_locked()
             self.assertEqual(stat.S_IMODE(lock.stat().st_mode), 0o600)
+
+    def test_format_status_hides_secrets_and_shows_expected_fields(self):
+        now = d.time.time()
+        config = {
+            "discord_webhook_url": "https://example.invalid/hook",
+            "accounts": [{
+                "username": "Alice",
+                "xsrf": "xsrf-token",
+                "session": "session-secret",
+            }],
+        }
+        state = {"1": {
+            "last_claim": now - d.COOLDOWN - 10,
+            "last_attempt_day": d.utc_day(now - 86400),
+            "last_error_day": d.utc_day(now - 2 * 86400),
+        }}
+        history = [{
+            "date": "2026-12-17 11:57:48",
+            "account": "Alice",
+            "weapon": "SG 553 | Army Sheen",
+            "price": 0.04,
+        }]
+        output = d.format_status(config, state, history, now - 3600, now=now)
+        expected = (
+            "compte #1 (Alice)",
+            "dernier gain: 2026-12-17 11:57:48",
+            "SG 553 | Army Sheen",
+            "0.04 $",
+            f"dernière tentative: {d.utc_day(now - 86400)}",
+            f"dernière erreur: {d.utc_day(now - 2 * 86400)}",
+            "cooldown restant: prêt",
+            "cookies saisis le:",
+            "pas une preuve de validité",
+            "comptes: 1",
+            "dus maintenant (estimation): 1",
+        )
+        for item in expected:
+            self.assertIn(item, output)
+        for secret in ("xsrf-token", "session-secret", "example.invalid/hook"):
+            self.assertNotIn(secret, output)
+
+    def test_status_does_not_call_network_or_lock(self):
+        repo = pathlib.Path(d.__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            home = base / "home"
+            config_dir = home / ".config" / "hellcase-automation"
+            state_dir = home / ".local" / "state" / "hellcase-automation"
+            config_dir.mkdir(parents=True)
+            state_dir.mkdir(parents=True)
+            (config_dir / "config.json").write_text(json.dumps({
+                "discord_webhook_url": "https://example.invalid/hook",
+                "accounts": [{
+                    "username": "Alice",
+                    "xsrf": "xsrf-token",
+                    "session": "session-secret",
+                }],
+            }))
+            (state_dir / "state.json").write_text("{}")
+            (state_dir / "history.json").write_text("[]")
+            stub = base / "stub"
+            stub.mkdir()
+            (stub / "requests.py").write_text(
+                "class RequestException(Exception):\n"
+                "    pass\n"
+                "class _Exceptions:\n"
+                "    class JSONDecodeError(RequestException, ValueError):\n"
+                "        pass\n"
+                "exceptions = _Exceptions()\n"
+                "def session():\n"
+                "    raise AssertionError('network used')\n"
+                "def post(*args, **kwargs):\n"
+                "    raise AssertionError('network used')\n"
+            )
+            env = os.environ.copy()
+            env["HOME"] = str(home)
+            env["PYTHONPATH"] = os.pathsep.join([str(stub), env.get("PYTHONPATH", "")])
+            result = subprocess.run(
+                [sys.executable, str(repo / "daily_reward.py"), "--status"],
+                cwd=str(repo), env=env, capture_output=True, text=True,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("compte #1 (Alice)", result.stdout)
+        self.assertNotIn("xsrf-token", result.stdout)
+        self.assertFalse((state_dir / "daily-reward.lock").exists())
 
 
 if __name__ == "__main__":
