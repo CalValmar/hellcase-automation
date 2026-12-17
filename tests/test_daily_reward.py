@@ -1050,6 +1050,8 @@ class DailyRewardTest(unittest.TestCase):
             }))
             (state_dir / "state.json").write_text("{}")
             (state_dir / "history.json").write_text("[]")
+            state_before = (state_dir / "state.json").read_bytes()
+            history_before = (state_dir / "history.json").read_bytes()
             stub = base / "stub"
             stub.mkdir()
             (stub / "requests.py").write_text(
@@ -1071,10 +1073,25 @@ class DailyRewardTest(unittest.TestCase):
                 [sys.executable, str(repo / "daily_reward.py"), "--status"],
                 cwd=str(repo), env=env, capture_output=True, text=True,
             )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("compte #1 (Alice)", result.stdout)
-        self.assertNotIn("xsrf-token", result.stdout)
-        self.assertFalse((state_dir / "daily-reward.lock").exists())
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("compte #1 (Alice)", result.stdout)
+            for secret in ("xsrf-token", "session-secret", "example.invalid/hook"):
+                self.assertNotIn(secret, result.stdout)
+            self.assertFalse((state_dir / "daily-reward.lock").exists())
+            self.assertEqual((state_dir / "state.json").read_bytes(), state_before)
+            self.assertEqual((state_dir / "history.json").read_bytes(), history_before)
+
+    def test_status_counts_malformed_account_as_due(self):
+        now = d.time.time()
+        config = {
+            "accounts": [
+                "alice",
+                {"username": "Bob", "xsrf": "x", "session": "s"},
+            ],
+        }
+        output = d.format_status(config, {}, [], None, now=now)
+        self.assertIn("comptes: 2", output)
+        self.assertIn("dus maintenant (estimation): 2", output)
 
     def test_save_json_ignores_directory_fsync_failure_after_replace(self):
         path = pathlib.Path("state.json")

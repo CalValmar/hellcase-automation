@@ -179,6 +179,7 @@ def count_due_accounts(accounts, state, now):
     total = 0
     for index, account in enumerate(accounts, 1):
         if not isinstance(account, dict):
+            total += 1
             continue
         record = state.get(str(index))
         if not isinstance(record, dict):
