@@ -965,6 +965,30 @@ class DailyRewardTest(unittest.TestCase):
         d.save_json(str(path), {"x": 1})
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
+    def test_non_dict_weapon_item_is_treated_as_missing_drop(self):
+        history, posts, _ = self.run_main(state=state_reply(weapons=[None]))
+        self.assertEqual(history, [])
+        self.assertEqual(len(posts), 1)
+        self.assertIn("gain non renseigné par l'API (open_id 123)", posts[0])
+        self.assertNotIn("appel échoué", posts[0])
+
+    def test_corrupt_history_existing_backup_message_is_honest(self):
+        pathlib.Path("history.json").write_text("{broken")
+        pathlib.Path("history.json.corrupt").write_text("{first")
+        _, posts, _ = self.run_main()
+        self.assertGreaterEqual(len(posts), 1)
+        self.assertIn("backup déjà présent", posts[0])
+        self.assertIn("historique courant ignoré/réinitialisé", posts[0])
+        self.assertNotIn("fichier courant conservé", posts[0])
+
+    def test_lock_file_is_created_with_mode_600(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = pathlib.Path(tmp) / "daily-reward.lock"
+            with mock.patch.object(d, "LOCK_PATH", str(lock), create=True), \
+                 mock.patch.object(d, "main"):
+                d.run_locked()
+            self.assertEqual(stat.S_IMODE(lock.stat().st_mode), 0o600)
+
 
 if __name__ == "__main__":
     unittest.main()

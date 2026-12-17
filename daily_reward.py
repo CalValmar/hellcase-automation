@@ -114,6 +114,8 @@ def extract_drop(data):
     if not weapons:
         return None
     item = weapons[0]
+    if not isinstance(item, dict):
+        return None
     price = item.get("steam_price_en")
     if price is None:
         price = item.get("item_price")
@@ -189,7 +191,7 @@ def main():
     if history_corrupt:
         backup = HISTORY_PATH + ".corrupt"
         if os.path.exists(backup):
-            message = "historique corrompu — backup déjà présent, fichier courant conservé"
+            message = "historique corrompu — backup déjà présent, historique courant ignoré/réinitialisé"
         else:
             os.replace(HISTORY_PATH, backup)
             message = "historique corrompu — ancien fichier renommé en history.json.corrupt"
@@ -306,6 +308,10 @@ def main():
 def run_locked():
     try:
         with open(LOCK_PATH, "a") as lock:
+            try:
+                os.chmod(LOCK_PATH, 0o600)
+            except OSError:
+                pass
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             main()
     except BlockingIOError:

@@ -200,6 +200,13 @@ touch "$HISTORY_PATH" "$STATE_PATH"
 chmod 600 "$HISTORY_PATH" "$STATE_PATH"
 if [ "$MODE" = system ]; then
   chown "$SERVICE_USER:$SERVICE_USER" "$HISTORY_PATH" "$STATE_PATH"
+  for leftover in "$STATE_DIR/daily-reward.lock" \
+                  "$STATE_DIR/history.json.corrupt" \
+                  "$STATE_DIR/history.json.tmp" \
+                  "$STATE_DIR/state.json.tmp"; do
+    [ -e "$leftover" ] || continue
+    chown "$SERVICE_USER:$SERVICE_USER" "$leftover" || true
+  done
 fi
 ok
 

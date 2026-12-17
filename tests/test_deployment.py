@@ -1,6 +1,7 @@
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -185,3 +186,100 @@ class DeploymentTest(unittest.TestCase):
         setup = (ROOT / "setup.sh").read_text()
         self.assertIn("remove the user unit files", setup)
         self.assertIn("remove the system unit files", setup)
+
+    @unittest.skipIf(os.environ.get("HELLCASE_SKIP_SETUP_INTEGRATION"),
+                     "sandbox setup already running")
+    def test_system_setup_chowns_existing_state_leftovers_without_creating_them(self):
+        tmp = tempfile.mkdtemp(prefix="hellcase-setup-system-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        root = pathlib.Path(tmp)
+        repo = root / "repo"
+        shutil.copytree(ROOT, repo,
+                        ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__"))
+        home = root / "home"
+        config_dir = home / ".config" / "hellcase-automation"
+        config_dir.mkdir(parents=True)
+        (config_dir / "config.json").write_text(json.dumps({
+            "discord_webhook_url": "",
+            "accounts": [{"username": "Alice", "xsrf": "real", "session": "real"}],
+        }))
+        state_dir = home / ".local" / "state" / "hellcase-automation"
+        state_dir.mkdir(parents=True)
+        existing = ["daily-reward.lock", "history.json.corrupt", "history.json.tmp"]
+        for name in existing:
+            (state_dir / name).write_text("x")
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        chown_log = root / "chown.log"
+        python = shlex.quote(sys.executable)
+        log = shlex.quote(str(chown_log))
+        scripts = {
+            "git": "#!/bin/sh\nexit 0\n",
+            "systemctl": (
+                "#!/bin/sh\n"
+                "case \" $* \" in\n"
+                "  *' is-active '*) exit 1 ;;\n"
+                "esac\n"
+                "exit 0\n"
+            ),
+            "sudo": "#!/bin/sh\nexec \"$@\"\n",
+            "loginctl": "#!/bin/sh\nexit 0\n",
+            "id": (
+                "#!/bin/sh\n"
+                "case \"$1\" in\n"
+                "  -u) echo 0 ;;\n"
+                "  *) echo root ;;\n"
+                "esac\n"
+            ),
+            "python3": (
+                "#!/bin/sh\n"
+                "case \" $* \" in\n"
+                "  *'-m venv'*|*'-m pip'*) exit 0 ;;\n"
+                "esac\n"
+                f"exec {python} \"$@\"\n"
+            ),
+            "install": (
+                "#!/bin/sh\n"
+                "while [ \"$#\" -gt 0 ]; do\n"
+                "  case \"$1\" in\n"
+                "    -d) shift ;;\n"
+                "    -m|-o|-g) shift 2 ;;\n"
+                "    *) mkdir -p \"$1\"; shift ;;\n"
+                "  esac\n"
+                "done\n"
+            ),
+            "chown": f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log}\n",
+        }
+        for name, body in scripts.items():
+            script = bin_dir / name
+            script.write_text(body)
+            script.chmod(0o755)
+        venv_python = repo / ".venv" / "bin" / "python"
+        venv_python.parent.mkdir(parents=True)
+        venv_python.write_text(scripts["python3"])
+        venv_python.chmod(0o755)
+        unit_dir = root / "etc-systemd-system"
+        unit_dir.mkdir()
+        setup = repo / "setup.sh"
+        text = setup.read_text()
+        text = text.replace("SERVICE_HOME=/var/lib/hellcase", 'SERVICE_HOME="$HOME"')
+        text = text.replace("UNIT_DIR=/etc/systemd/system", 'UNIT_DIR="$HOME/etc-systemd-system"')
+        text = text.replace('[ "$PWD" = /opt/hellcase-automation ] || {', ': || {')
+        text = text.replace("for home in /home/* /root /var/lib/hellcase; do",
+                            "for home in /home/*does-not-exist*; do")
+        setup.write_text(text)
+        env = os.environ.copy()
+        env.update({
+            "HOME": str(home),
+            "PATH": str(bin_dir) + os.pathsep + env.get("PATH", ""),
+            "NO_COLOR": "1",
+            "HELLCASE_SKIP_SETUP_INTEGRATION": "1",
+            "HELLCASE_SYSTEM_UNIT_DIR": str(unit_dir),
+        })
+        result = subprocess.run(["bash", str(setup), "--system"], cwd=str(repo),
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = chown_log.read_text().splitlines() if chown_log.exists() else []
+        for name in existing:
+            self.assertTrue(any(line.endswith(f" {state_dir / name}") for line in calls), name)
+        self.assertFalse(any(line.endswith(f" {state_dir / 'state.json.tmp'}") for line in calls))
