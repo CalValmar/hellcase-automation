@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.webp" alt="hellcase-automation logo" width="160">
+  <img src="assets/logo.webp" alt="hellcase-automation logo" width="240">
 </p>
 
 # hellcase-automation
@@ -113,30 +113,6 @@ State lives outside the checkout:
 - **Do not run `python3 daily_reward.py` or `systemctl start daily-reward.service` as a test.** A due account will really claim its case.
 - Never enable both user and system units at once. Remove the other mode’s unit files before switching.
 - The config contains live cookies and (optionally) a Discord webhook; back up encrypted and keep permissions private (`600` files / `700` dirs).
-
-## Development
-
-Run tests from the repo root (offline, no Hellcase calls):
-
-```bash
-python3 -m unittest discover -s tests -t . -v
-```
-
-## Project layout
-
-```text
-.
-├── assets/
-│   └── logo.webp
-├── daily_reward.py
-├── setup.sh
-├── config.example.json
-├── systemd/
-│   ├── daily-reward.timer
-│   ├── user/daily-reward.service
-│   └── system/daily-reward.service
-└── tests/
-```
 
 ## License
 
