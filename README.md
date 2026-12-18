@@ -2,8 +2,6 @@
   <img src="assets/logo.webp" alt="hellcase-automation logo" width="240">
 </p>
 
-# hellcase-automation
-
 <p align="center">
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.6%2B-3776AB?logo=python&logoColor=white" alt="Python 3.6+"></a>
   <img src="https://img.shields.io/badge/platform-linux%20%7C%20systemd-FCC624?logo=linux&logoColor=black" alt="Linux / systemd">
