@@ -1,49 +1,55 @@
+<p align="center">
+  <img src="assets/logo.webp" alt="hellcase-automation logo" width="160">
+</p>
+
 # hellcase-automation
-Unofficial script that opens the Hellcase Newbie case for several accounts, records drops locally and alerts Discord. Automation may breach Hellcase's terms; this is not a ban guarantee.
 
-## Layout
+<p align="center">
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.6%2B-3776AB?logo=python&logoColor=white" alt="Python 3.6+"></a>
+  <img src="https://img.shields.io/badge/platform-linux%20%7C%20systemd-FCC624?logo=linux&logoColor=black" alt="Linux / systemd">
+  <img src="https://img.shields.io/badge/status-unofficial-orange" alt="Unofficial">
+  <a href="https://github.com/CalValmar/hellcase-automation/commits/main"><img src="https://img.shields.io/github/last-commit/CalValmar/hellcase-automation" alt="Last commit"></a>
+</p>
 
-```text
-hellcase-automation/
-├── README.md
-├── setup.sh
-├── daily_reward.py
-├── config.example.json
-├── systemd/
-│   ├── daily-reward.timer        # shared by both modes
-│   ├── user/
-│   │   └── daily-reward.service  # laptop
-│   └── system/
-│       └── daily-reward.service  # LXC
-└── tests/
+Unofficial automation for the Hellcase Newbie daily free case.  
+Runs locally, claims for multiple accounts, records drops, and sends Discord alerts.
+
+> Automation may violate Hellcase's terms. Use at your own risk; this is not a ban guarantee.
+
+## What it does
+
+- **Multi-account claims**: processes up to 2 due accounts per run (shuffled), with a ~5 min delay between them.
+- **Verified claim flow**: `POST /user_level/claim_free_case/newbie` then `GET /open/newbie/state` (the case page is read-only and used for `user.nickname` / case name).
+- **Local history**: successful drops are saved to `history.json` (local time, account, weapon, skin, price, rarity, exterior, `open_id`).
+- **Discord alerts**: one message per verified drop or real failure (no raw API responses logged).
+- **Safe scheduling**: hourly UTC systemd timer with 0–30 min random delay, lockfile to prevent concurrent runs, no service auto-restart.
+- **Failure handling**: real claim errors are reported once per UTC day per account; `already_claim` is treated as a normal silent skip (no re-claim). Read-only GETs retry once on network/JSON errors; the claim call is never retried.
+- **Status snapshot**: `python3 daily_reward.py --status` shows last drop/cooldown/due estimate without writing state, taking the lock, or calling the API.
+
+## Quick start (user / laptop)
+
+Requirements: Python 3.6+, `requests`, and `sudo` (used once for `loginctl enable-linger`).
+
+```bash
+python3 -m pip install requests
+git clone https://github.com/CalValmar/hellcase-automation.git
+cd hellcase-automation
+./setup.sh
+# fill ~/.config/hellcase-automation/config.json
+./setup.sh
+systemctl --user list-timers daily-reward.timer --no-pager
+journalctl --user -u daily-reward.service -S today --no-pager
 ```
 
-```text
-~/
-├── .config/hellcase-automation/
-│   └── config.json
-└── .local/state/hellcase-automation/
-    ├── state.json
-    ├── history.json
-    └── daily-reward.lock
-```
+On first run, `setup.sh` creates `~/.config/hellcase-automation/config.json` from `config.example.json`.
 
-`config.example.json` is the only tracked template; the config and state files shown here are generated locally. Back up the home directories, not the checkout.
+## Quick start (Proxmox LXC / server)
 
-## Setup
-- Python 3.6+, `requests` (`python3 -m pip install requests`). User mode also needs `sudo` (used by `loginctl enable-linger`).
-- On the first `./setup.sh`, `~/.config/hellcase-automation/config.json` is created from `config.example.json`. Fill `discord_webhook_url` (empty disables alerts) and `accounts` = `{username, xsrf, session}` objects, then rerun the script. `username` is a local label only; empty falls back to the API nickname. Values starting with `REPLACE_` are rejected by the installer.
-- Get `XSRF-TOKEN` and `hellcase_session` from browser cookies on hellcase.com; edit the config when they expire (~30 days).
-- Local files live outside the checkout: config in `~/.config/hellcase-automation/`, state/history/lock in `~/.local/state/hellcase-automation/`
-- On a server/LXC, run `./setup.sh --system` as root from `/opt/hellcase-automation`; see below. Plain `./setup.sh` as root is refused.
-- Ajouter les nouveaux comptes **à la fin** du tableau `accounts`. Ne pas insérer, supprimer ni réordonner les entrées : `state.json` est indexé par position. Si l'ordre change, supprimer `~/.local/state/hellcase-automation/state.json` (ou accepter des cooldowns/erreurs décalés). `already_claim` côté API limite le risque de double ouverture.
-
-## On a Proxmox LXC (recommended)
-Create an unprivileged Debian 13 (Trixie) LXC with 1 core, 512 MB–1 GB RAM, 8 GB disk and a `vmbr0` network. Run these commands as root in the LXC console:
+Run as root from `/opt/hellcase-automation` on Debian/Ubuntu-like systems:
 
 ```bash
 apt update && apt install -y git python3 python3-venv ca-certificates
-git clone <your-repo-url> /opt/hellcase-automation
+git clone https://github.com/CalValmar/hellcase-automation.git /opt/hellcase-automation
 cd /opt/hellcase-automation
 ./setup.sh --system
 # fill /var/lib/hellcase/.config/hellcase-automation/config.json
@@ -52,10 +58,86 @@ systemctl list-timers daily-reward.timer --no-pager
 journalctl -u daily-reward.service -S today --no-pager
 ```
 
-The system unit runs as `hellcase` with `HOME=/var/lib/hellcase`, so config/state/lock live under that home, not `/root`. On the first system-mode install, copy the old `config.json`, `state.json` and `history.json` into that home before enabling the timer. If you edit the config as root, rerun the installer afterwards to restore `hellcase` ownership. System mode never runs `git pull`: update with `git -C /opt/hellcase-automation pull` before rerunning the installer. Keep the accounts array in the same order: `state.json` is keyed by index. Back up the container with encrypted `vzdump`/PBS — the config contains live cookies and a Discord webhook. Do not run `python3 daily_reward.py` or `systemctl start daily-reward.service` as a test: a due account really claims its case.
+The system service runs as `hellcase` (`HOME=/var/lib/hellcase`). System mode does not run `git pull`; update with `git -C /opt/hellcase-automation pull` before rerunning the installer.
 
-## Behavior
-- Hourly UTC timer with a random 0–30 min delay. Each run picks up to 2 due accounts, shuffled, ~5 min apart.
-- `state.json` remembers each account's last claim and last attempt/error day. An account claimed in the last 24h + 1 min is skipped; a failed claim or malformed account is retried at most once per UTC day. Network/JSON errors on the read-only GETs are retried every hourly run (they make no claim attempt). `already_claim` also marks it claimed, so browser claims are not reattempted.
-- Successful drops go to `history.json` with local time, account, weapon, skin, price, rarity, exterior and `open_id`. A non-empty invalid `history.json` is renamed to `history.json.corrupt` with an alert instead of being overwritten; if a backup already exists, the invalid current file is ignored/reset and the backup is left untouched. Empty files are ignored. `history.json` is written before `state.json`, so a crash between the two writes keeps the drop. Discord gets one message per drop or real failure. Raw responses are never logged.
-- `python3 daily_reward.py --status` prints a read-only snapshot: last drop, last attempt/error day, remaining cooldown and a due-account estimate. It writes no state, takes no lock and calls no API. Cookies/secrets are never printed; the cookie date is the config file mtime (when cookies were saved locally), not proof that the session is still valid.
+## Configuration
+
+Config: `~/.config/hellcase-automation/config.json` (or `/var/lib/hellcase/.config/hellcase-automation/config.json` in system mode)
+
+```json
+{
+  "discord_webhook_url": "",
+  "accounts": [
+    {
+      "username": "",
+      "xsrf": "",
+      "session": ""
+    }
+  ]
+}
+```
+
+- `discord_webhook_url`: optional; empty disables Discord alerts.
+- `accounts[].username`: local label only (fallback: API nickname).
+- `accounts[].xsrf` / `accounts[].session`: copy `XSRF-TOKEN` and `hellcase_session` cookies from hellcase.com. They expire (~30 days) or on logout.
+- Values starting with `REPLACE_` are rejected by `setup.sh`.
+- **Keep account order stable.** `state.json` is keyed by account index. Add new accounts at the end only; do not insert/reorder/delete entries (or remove `state.json` and accept reset cooldown/error tracking).
+
+## Local state
+
+State lives outside the checkout:
+
+```text
+~/.config/hellcase-automation/config.json
+~/.local/state/hellcase-automation/
+├── state.json
+├── history.json
+└── daily-reward.lock
+```
+
+- Back up the config/state dirs, not the repo.
+- `state.json` tracks last claim / last attempt / last error day per account index.
+- A non-empty invalid `history.json` is renamed to `history.json.corrupt` (and alerted once/day). Empty files are ignored.
+- `history.json` is written before `state.json` so a crash keeps the drop record.
+
+## Behavior details
+
+- Timer: `OnCalendar=*-*-* *:00:00 UTC`, `RandomizedDelaySec=30m`, `Persistent=true`.
+- Cooldown: 24h + 1 min per account.
+- Failed/malformed accounts are limited to one attempt per UTC day.
+- A malformed account or unexpected JSON shape does not abort the whole run.
+- No `Restart=` in systemd units: a blind retry could reopen/duplicate handling.
+
+## Safety notes
+
+- **Do not run `python3 daily_reward.py` or `systemctl start daily-reward.service` as a test.** A due account will really claim its case.
+- Never enable both user and system units at once. Remove the other mode’s unit files before switching.
+- The config contains live cookies and (optionally) a Discord webhook; back up encrypted and keep permissions private (`600` files / `700` dirs).
+
+## Development
+
+Run tests from the repo root (offline, no Hellcase calls):
+
+```bash
+python3 -m unittest discover -s tests -t . -v
+```
+
+## Project layout
+
+```text
+.
+├── assets/
+│   └── logo.webp
+├── daily_reward.py
+├── setup.sh
+├── config.example.json
+├── systemd/
+│   ├── daily-reward.timer
+│   ├── user/daily-reward.service
+│   └── system/daily-reward.service
+└── tests/
+```
+
+## License
+
+No license file is currently included in this repository.
